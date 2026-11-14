@@ -279,7 +279,7 @@ def test_a_worker_copies_an_xcode_bundle_and_links_a_file_with_that_suffix(tmp_p
     assert bundle.is_dir() and not bundle.is_symlink()
     assert (bundle / "project.pbxproj").read_text(encoding="utf-8").startswith("path =")
     linked = worker / "Notes.xcodeproj"
-    assert linked.is_symlink()
+    assert linked.samefile(root / "Notes.xcodeproj")
     assert linked.read_text(encoding="utf-8") == "not a bundle\n"
 
 
@@ -318,11 +318,11 @@ def test_a_worker_copies_an_asset_catalog_and_keeps_safe_links(tmp_path):
     core = worker / "DungeonDoor" / "Core"
     other = core / "Other.swift"
     assert core.is_dir() and not core.is_symlink()
-    assert other.is_symlink()
+    assert other.samefile(root / "DungeonDoor" / "Core" / "Other.swift")
     assert other.read_text(encoding="utf-8").startswith("func other")
-    assert (worker / "DungeonDoor" / "Notes.xcassets").is_symlink()
-    assert (worker / "DungeonDoor" / "Preview").is_symlink()
-    assert (worker / "Docs").is_symlink()
+    assert (worker / "DungeonDoor" / "Notes.xcassets").samefile(root / "DungeonDoor" / "Notes.xcassets")
+    assert (worker / "DungeonDoor" / "Preview").samefile(root / "DungeonDoor" / "Preview")
+    assert (worker / "Docs").samefile(root / "Docs")
     assert (catalog / "AppIcon.appiconset").is_symlink()
     assert (shared / "AppIcon.png").read_text(encoding="utf-8") == "png-bytes"
 

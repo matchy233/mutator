@@ -1,4 +1,6 @@
 import errno
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -106,9 +108,9 @@ def test_symlink_replaces_a_file_and_creates_a_missing_parent(tmp_path):
     symlink(link, target)
     other = tmp_path / "deep" / "child" / "link.txt"
     symlink(other, target)
-    assert link.is_symlink()
+    assert link.samefile(target)
     assert link.read_text(encoding="utf-8") == "keep"
-    assert other.is_symlink()
+    assert other.samefile(target)
     assert other.read_text(encoding="utf-8") == "keep"
     assert target.read_text(encoding="utf-8") == "keep"
 
@@ -175,3 +177,35 @@ def test_execute_preserves_crlf_line_endings(tmp_path):
     assert observed == [b"def f():\r\n    return 1 - 2\r\n"]
     assert b"\r\r\n" not in observed[0]
     assert worker_file.read_bytes() == original
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows worker link types")
+def test_windows_worker_links_are_created_without_symlink_privileges(tmp_path, monkeypatch):
+    from mutator.workers import create_workers, new_run_dir
+
+    def deny_symlink(*args, **kwargs):
+        raise OSError(1314, "A required privilege is not held by the client")
+
+    monkeypatch.setattr(Path, "symlink_to", deny_symlink)
+    source = tmp_path / "demo.py"
+    source.write_bytes(b"x = 1\n")
+    helper = tmp_path / "helper.py"
+    helper.write_bytes(b"y = 2\n")
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    kept = tests / "keep.txt"
+    kept.write_bytes(b"keep")
+
+    base = new_run_dir(tmp_path)
+    worker, = create_workers(base, tmp_path, source.name, source.read_bytes(), 1)
+    directory = worker / tests.name
+    linked_file = worker / helper.name
+    assert directory.lstat().st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    assert directory.samefile(tests)
+    assert not linked_file.is_symlink()
+    assert linked_file.samefile(helper)
+    assert linked_file.stat().st_nlink == 2
+    delete_tree(base, attempts=1)
+    assert not base.exists()
+    assert kept.read_bytes() == b"keep"
+    assert helper.read_bytes() == b"y = 2\n"
