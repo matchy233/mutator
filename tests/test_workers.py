@@ -18,7 +18,7 @@ def test_delete_tree_retries_when_a_directory_gains_a_file(tmp_path, monkeypatch
     original_rmdir = Path.rmdir
 
     def rmdir(self):
-        if self == tree and injected["count"] == 0:
+        if self.name == tree.name and injected["count"] == 0:
             injected["count"] += 1
             (self / "late-report.xml").write_text("flushed", encoding="utf-8")
             raise OSError(errno.ENOTEMPTY, "Directory not empty")
@@ -38,7 +38,7 @@ def test_delete_tree_tolerates_a_file_that_vanishes(tmp_path, monkeypatch):
     original_unlink = Path.unlink
 
     def unlink(self, *args, **kwargs):
-        if self == vanishing and vanishing.exists():
+        if self.name == vanishing.name and vanishing.exists():
             original_unlink(self)
         return original_unlink(self, *args, **kwargs)
 
@@ -87,7 +87,7 @@ def test_delete_tree_unlinks_a_symlink_that_vanishes(tmp_path, monkeypatch):
     original_unlink = Path.unlink
 
     def unlink(self, *args, **kwargs):
-        if self == link and link.is_symlink():
+        if self.name == link.name and link.is_symlink():
             original_unlink(self)
         return original_unlink(self, *args, **kwargs)
 
@@ -209,3 +209,20 @@ def test_windows_worker_links_are_created_without_symlink_privileges(tmp_path, m
     assert not base.exists()
     assert kept.read_bytes() == b"keep"
     assert helper.read_bytes() == b"y = 2\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path length limit")
+def test_delete_tree_removes_an_extended_length_worker(tmp_path):
+    import shutil
+
+    worker = tmp_path / "worker"
+    extended_worker = Path("\\\\?\\" + str(worker))
+    deep = extended_worker / ("d" * 120) / ("e" * 120) / ("f" * 40)
+    deep.mkdir(parents=True)
+    (deep / "file").write_bytes(b"built")
+    try:
+        delete_tree(worker, attempts=1)
+        assert not extended_worker.exists()
+    finally:
+        if extended_worker.exists():
+            shutil.rmtree(extended_worker)

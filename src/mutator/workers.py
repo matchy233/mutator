@@ -136,6 +136,18 @@ def is_link(path: Path) -> bool:
     return stat.S_ISREG(status.st_mode) and status.st_nlink > 1
 
 
+def _extended_path(path: Path) -> Path:
+    """Make long Windows paths usable while preserving links."""
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def delete_tree(path: Path, attempts: int = 20, sleep=time.sleep) -> None:
     """Remove a worker tree without following a link into the real project.
 
@@ -144,6 +156,7 @@ def delete_tree(path: Path, attempts: int = 20, sleep=time.sleep) -> None:
     walk instead of aborting the file's mutation run.
     """
 
+    path = _extended_path(path)
     last: OSError | None = None
     for attempt in range(attempts):
         try:
