@@ -4,6 +4,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 import mutator.runner as runner_module
 from mutator.runner import (
     CommandRunner,
@@ -263,3 +265,11 @@ def test_process_tree_branches(monkeypatch):
 
     monkeypatch.setattr(runner_module.os, "killpg", missing_pg, raising=False)
     _terminate_process_tree(live_proc)
+
+
+@pytest.mark.parametrize("variable", ["$MUTATOR_TEST_PYTHON", "${MUTATOR_TEST_PYTHON}"])
+def test_a_typed_command_expands_posix_variables_on_every_platform(tmp_path, monkeypatch, variable):
+    (tmp_path / "say.py").write_text("print('ran')\n", encoding="utf-8")
+    monkeypatch.setenv("MUTATOR_TEST_PYTHON", sys.executable)
+    result = CommandRunner().run(f'"{variable}" say.py', tmp_path, timeout=5)
+    assert (result.code, result.output.strip()) == (0, "ran")

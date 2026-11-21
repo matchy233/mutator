@@ -124,6 +124,8 @@ class CommandRunner:
         if self.verbose:
             print(f"+ ({cwd}) {display_command(command)}", file=sys.stderr)
         started = time.monotonic()
+        if isinstance(command, str) and os.name == "nt":
+            command = os.path.expandvars(command)
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         _prefer_worker_sources(cwd, environment)
