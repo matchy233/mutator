@@ -95,8 +95,8 @@ def test_an_explicit_deep_test_file_is_mutated_and_a_root_test_file_is_skipped(t
     captured = capsys.readouterr()
     assert chosen == [fixture]
     assert "Skipping test file" in captured.err
-    assert "test/Foo.java" in captured.err
-    assert "src/test/java" in captured.err
+    assert str(root_test.resolve()) in captured.err
+    assert str(maven.resolve()) in captured.err
 
 
 def test_a_deep_test_directory_argument_is_walked_and_a_root_test_directory_is_not(tmp_path):

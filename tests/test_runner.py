@@ -154,7 +154,7 @@ def test_a_go_package_path_is_one_argument(tmp_path):
     command, directory = plan_command(root, source, "go", None)
     assert command == ["go", "test", "-count=1", "./a;echo no"]
     assert directory == root
-    echoed = CommandRunner().run(["/bin/echo", command[-1]], directory, None)
+    echoed = CommandRunner().run([sys.executable, "-c", "import sys; print(sys.argv[1])", command[-1]], directory, None)
     assert echoed.code == 0
     assert echoed.output.strip() == "./a;echo no"
 
@@ -172,7 +172,7 @@ def test_a_worker_overlay_is_imported_ahead_of_the_environment(tmp_path):
     worker = tmp_path / "target" / "mutation-workers" / "run-1" / "worker-0"
     (worker / "src").mkdir(parents=True)
     (worker / "src" / "demo.py").write_text("VALUE = 'worker'\n", encoding="utf-8")
-    command = f"{sys.executable} -c 'import demo; print(demo.VALUE)'"
+    command = [sys.executable, "-c", "import demo; print(demo.VALUE)"]
     result = CommandRunner().run(command, worker, 5)
     assert result.code == 0
     assert result.output.strip() == "worker"
@@ -211,7 +211,8 @@ def test_python_command_finds_windows_scripts_interpreter(tmp_path, monkeypatch)
 
 
 def test_process_tree_branches(monkeypatch):
-    monkeypatch.setattr(runner_module.os, "name", "nt")
+    platform = types.SimpleNamespace(name="nt")
+    monkeypatch.setattr(runner_module, "os", platform)
     if not hasattr(runner_module.subprocess, "CREATE_NEW_PROCESS_GROUP"):
         monkeypatch.setattr(runner_module.subprocess, "CREATE_NEW_PROCESS_GROUP", 512, raising=False)
     assert _popen_kwargs() == {"creationflags": runner_module.subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -247,13 +248,13 @@ def test_process_tree_branches(monkeypatch):
     _terminate_process_tree(live_proc)
     assert live_proc.killed is True
 
-    monkeypatch.setattr(runner_module.os, "name", "posix")
+    platform.name = "posix"
     assert _popen_kwargs() == {"start_new_session": True}
 
     monkeypatch.setattr(runner_module.signal, "SIGKILL", 9, raising=False)
     killpg_calls = []
     monkeypatch.setattr(
-        runner_module.os,
+        platform,
         "killpg",
         lambda pid, sig: killpg_calls.append((pid, sig)),
         raising=False,
@@ -264,7 +265,7 @@ def test_process_tree_branches(monkeypatch):
     def missing_pg(_pid, _sig):
         raise ProcessLookupError
 
-    monkeypatch.setattr(runner_module.os, "killpg", missing_pg, raising=False)
+    monkeypatch.setattr(platform, "killpg", missing_pg)
     _terminate_process_tree(live_proc)
 
 
