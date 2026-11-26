@@ -1,5 +1,8 @@
+import os
 import subprocess
 import sys
+import types
+from pathlib import Path
 
 import mutator.runner as runner_module
 from mutator.runner import (
@@ -61,43 +64,51 @@ def _executable(path):
     path.chmod(0o755)
 
 
+INTERPRETER = Path("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
 def test_python_command_uses_an_absolute_project_interpreter(tmp_path):
     project = tmp_path / "proj"
-    dot = project / ".venv" / "bin" / "python"
+    dot = project / ".venv" / INTERPRETER
     _executable(dot)
     (project / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     assert _python_command(project) == [str(dot.absolute()), "-m", "pytest"]
 
     other = tmp_path / "other"
-    plain = other / "venv" / "bin" / "python"
+    plain = other / "venv" / INTERPRETER
     _executable(plain)
     assert _python_command(other) == [str(plain.absolute()), "-m", "unittest", "discover"]
 
-    _executable(other / ".venv" / "bin" / "python")
+    _executable(other / ".venv" / INTERPRETER)
     assert _python_command(other) == [
-        str((other / ".venv" / "bin" / "python").absolute()),
+        str((other / ".venv" / INTERPRETER).absolute()),
         "-m",
         "unittest",
         "discover",
     ]
 
 
-def test_python_command_keeps_the_virtualenv_symlink(tmp_path):
+def test_python_command_keeps_the_virtualenv_link(tmp_path):
     project = tmp_path / "proj"
     target = project / "real-python"
     _executable(target)
-    link = project / ".venv" / "bin" / "python"
+    link = project / ".venv" / INTERPRETER
     link.parent.mkdir(parents=True)
-    link.symlink_to(target)
+    if os.name == "nt":
+        os.link(target, link)
+    else:
+        link.symlink_to(target)
     (project / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     assert _python_command(project) == [str(link.absolute()), "-m", "pytest"]
 
 
-def test_python_command_falls_back_when_the_virtualenv_cannot_run(tmp_path):
+def test_python_command_falls_back_when_the_virtualenv_cannot_run(tmp_path, monkeypatch):
     project = tmp_path / "proj"
-    binary = project / ".venv" / "bin" / "python"
+    binary = project / ".venv" / INTERPRETER
     binary.parent.mkdir(parents=True)
     binary.write_text("", encoding="utf-8")
+    access = os.access
+    monkeypatch.setattr(runner_module.os, "access", lambda path, mode: path != binary and access(path, mode))
     assert _python_command(project) == [sys.executable, "-m", "unittest", "discover"]
 
     missing = tmp_path / "missing"
@@ -179,6 +190,21 @@ def test_command_runner_kills_timed_out_process_tree(tmp_path):
     assert result.seconds < 5.0
     delete_tree(worker, attempts=1)
     assert not worker.exists()
+
+
+def test_python_command_finds_windows_scripts_interpreter(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_module, "os", types.SimpleNamespace(name="nt", access=os.access, X_OK=os.X_OK))
+    project = tmp_path / "proj"
+    project.mkdir()
+    assert _python_command(project) == [sys.executable, "-m", "unittest", "discover"]
+
+    venv_python = project / "venv" / "Scripts" / "python.exe"
+    _executable(venv_python)
+    assert _python_command(project) == [str(venv_python.absolute()), "-m", "unittest", "discover"]
+
+    dot_venv_python = project / ".venv" / "Scripts" / "python.exe"
+    _executable(dot_venv_python)
+    assert _python_command(project) == [str(dot_venv_python.absolute()), "-m", "unittest", "discover"]
 
 
 def test_process_tree_branches(monkeypatch):

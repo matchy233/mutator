@@ -181,15 +181,21 @@ def _clojure_command(directory: Path) -> list[str]:
     return ["clj", "-M:test"]
 
 
+def _interpreter_path(directory: Path, name: str) -> Path:
+    if os.name == "nt":
+        return (directory / name / "Scripts" / "python.exe").absolute()
+    return (directory / name / "bin" / "python").absolute()
+
+
 def _project_interpreter(directory: Path) -> str:
     """The project's virtualenv, or this process when the project has none.
 
     The path stays absolute and the symlink is left in place. A worker does
-    not link ``.venv``, and resolving ``bin/python`` would leave the virtualenv.
+    not link ``.venv``, and resolving the interpreter would leave the virtualenv.
     """
 
     for name in (".venv", "venv"):
-        candidate = (directory / name / "bin" / "python").absolute()
+        candidate = _interpreter_path(directory, name)
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
     return sys.executable
