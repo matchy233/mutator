@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -157,7 +158,7 @@ def test_swift_test_files_are_skipped_and_production_sources_are_kept(tmp_path, 
     captured = capsys.readouterr()
     assert chosen == [source.resolve()]
     assert "Skipping test file" in captured.err
-    assert "Tests/DemoTests/Box.swift" in captured.err
+    assert str(test_file.resolve()) in captured.err
     assert "BoxTests.swift" in captured.err
 
 
@@ -283,7 +284,7 @@ def test_a_worker_copies_an_xcode_bundle_and_links_a_file_with_that_suffix(tmp_p
     assert linked.read_text(encoding="utf-8") == "not a bundle\n"
 
 
-def test_a_worker_copies_an_asset_catalog_and_keeps_safe_links(tmp_path):
+def test_a_worker_copies_an_asset_catalog_and_keeps_safe_links(tmp_path, link_directory):
     from mutator.workers import create_workers, new_run_dir
 
     root = tmp_path / "ios"
@@ -293,7 +294,7 @@ def test_a_worker_copies_an_asset_catalog_and_keeps_safe_links(tmp_path):
     _write(shared / "AppIcon.png", "png-bytes")
     catalog = root / "DungeonDoor" / "Assets.xcassets"
     _write(catalog / "AccentColor.colorset" / "Contents.json", '{"color":"accent"}\n')
-    (catalog / "AppIcon.appiconset").symlink_to(shared)
+    link_directory(catalog / "AppIcon.appiconset", shared)
     _write(root / "DungeonDoor" / "Core" / "Other.swift", "func other() -> Int { 2 }\n")
     _write(root / "DungeonDoor" / "Notes.xcassets", "not a catalog\n")
     _write(root / "DungeonDoor" / "Preview" / "readme.txt", "preview\n")
@@ -323,7 +324,7 @@ def test_a_worker_copies_an_asset_catalog_and_keeps_safe_links(tmp_path):
     assert (worker / "DungeonDoor" / "Notes.xcassets").samefile(root / "DungeonDoor" / "Notes.xcassets")
     assert (worker / "DungeonDoor" / "Preview").samefile(root / "DungeonDoor" / "Preview")
     assert (worker / "Docs").samefile(root / "Docs")
-    assert (catalog / "AppIcon.appiconset").is_symlink()
+    assert (catalog / "AppIcon.appiconset").samefile(shared)
     assert (shared / "AppIcon.png").read_text(encoding="utf-8") == "png-bytes"
 
 
@@ -345,27 +346,37 @@ def test_a_worker_does_not_share_swift_build_directories(tmp_path):
     assert copy.is_file() and not copy.is_symlink()
 
 
-def _fake_tool(directory: Path, name: str, log: Path) -> None:
-    directory.mkdir(parents=True, exist_ok=True)
-    script = directory / name
-    script.write_text(
-        "#!/bin/sh\n"
-        f"printf '%s\\n' \"$PWD\" >> '{log}'\n"
-        f"printf '%s\\n' \"$@\" >> '{log}'\n"
-        f"printf '%s\\n' --- >> '{log}'\n"
-        "exit 0\n",
-        encoding="utf-8",
+@pytest.fixture
+def install_tool(tmp_path, monkeypatch):
+    tools = {}
+    popen = subprocess.Popen
+
+    def install(name, script):
+        tools[name] = _write(tmp_path / "bin" / f"{name}.py", script)
+
+    def launch(command, *args, **kwargs):
+        if isinstance(command, list) and command and command[0] in tools:
+            command = [sys.executable, str(tools[command[0]]), *command[1:]]
+        return popen(command, *args, **kwargs)
+
+    monkeypatch.setattr("mutator.runner.subprocess.Popen", launch)
+    return install
+
+
+def _log_tool(log):
+    return (
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"with Path({str(log)!r}).open('a', encoding='utf-8') as log:\n"
+        "    print(Path.cwd(), *sys.argv[1:], '---', sep='\\n', file=log)\n"
     )
-    script.chmod(0o755)
 
 
-def test_a_run_invokes_swift_test_and_xcodebuild_with_the_destination(tmp_path, monkeypatch):
-    bin_dir = tmp_path / "bin"
+def test_a_run_invokes_swift_test_and_xcodebuild_with_the_destination(tmp_path, install_tool):
     swift_log = tmp_path / "swift.log"
     xcode_log = tmp_path / "xcode.log"
-    _fake_tool(bin_dir, "swift", swift_log)
-    _fake_tool(bin_dir, "xcodebuild", xcode_log)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    install_tool("swift", _log_tool(swift_log))
+    install_tool("xcodebuild", _log_tool(xcode_log))
 
     package = tmp_path / "pkg"
     _write(package / "Package.swift", "// swift-tools-version:5.9\n")
@@ -409,8 +420,7 @@ _IOS_BODY = "func body(x: Int) -> Int {\n    if x > 0 {\n        return x\n    }
 # A stand-in for xcodebuild. It realpaths the project it was given, then reads
 # the Swift file named in that project. A symlink, or an absolute path back to
 # the original tree, compiles the unmutated source and cannot kill a mutant.
-_XCODEBUILD = """#!/usr/bin/env python3
-import os
+_XCODEBUILD = """import os
 import re
 import sys
 from pathlib import Path
@@ -472,8 +482,7 @@ raise SystemExit(0)
 
 # actool rejects a symlinked catalog, then the build dies even when the mutant
 # still compiles. A real catalog with AppIcon and AccentColor is accepted.
-_CATALOG_BUILD = """#!/usr/bin/env python3
-import os
+_CATALOG_BUILD = """import os
 import sys
 from pathlib import Path
 
@@ -511,13 +520,6 @@ def _labels(output: str, description: str) -> list[str]:
     return [line.split()[0] for line in output.splitlines() if description in line]
 
 
-def _install_xcodebuild(bin_dir: Path, log: Path) -> None:
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    script = bin_dir / "xcodebuild"
-    script.write_text(_XCODEBUILD, encoding="utf-8")
-    script.chmod(0o755)
-
-
 def _ios_source(root: Path, project_name: str) -> Path:
     project = root / project_name
     _write(project / "project.pbxproj", "path = App/ContentView.swift;\n")
@@ -538,11 +540,9 @@ def _assert_worker_saw_the_mutant(output: str, log_text: str, source: Path) -> N
     assert source.read_text(encoding="utf-8") == _IOS_BODY
 
 
-def test_xcodebuild_compiles_the_mutant_in_the_worker(tmp_path, monkeypatch, capsys):
-    bin_dir = tmp_path / "bin"
+def test_xcodebuild_compiles_the_mutant_in_the_worker(tmp_path, monkeypatch, capsys, install_tool):
     log = tmp_path / "xcode.log"
-    _install_xcodebuild(bin_dir, log)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    install_tool("xcodebuild", _XCODEBUILD)
     monkeypatch.setenv("XCODE_LOG", str(log))
     root = tmp_path / "ios"
     source = _ios_source(root, "My App.xcodeproj")
@@ -571,11 +571,9 @@ def test_xcodebuild_compiles_the_mutant_in_the_worker(tmp_path, monkeypatch, cap
     assert ":survived" in snapshot
 
 
-def test_xcodebuild_workspace_compiles_the_mutant_in_the_worker(tmp_path, monkeypatch, capsys):
-    bin_dir = tmp_path / "bin"
+def test_xcodebuild_workspace_compiles_the_mutant_in_the_worker(tmp_path, monkeypatch, capsys, install_tool):
     log = tmp_path / "xcode.log"
-    _install_xcodebuild(bin_dir, log)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    install_tool("xcodebuild", _XCODEBUILD)
     monkeypatch.setenv("XCODE_LOG", str(log))
     root = tmp_path / "ios"
     _ios_source(root, "App.xcodeproj")
@@ -595,13 +593,8 @@ def test_xcodebuild_workspace_compiles_the_mutant_in_the_worker(tmp_path, monkey
     assert ":survived" in snapshot
 
 
-def test_a_failing_xcodebuild_baseline_records_no_kills(tmp_path, monkeypatch, capsys):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    tool = bin_dir / "xcodebuild"
-    tool.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+def test_a_failing_xcodebuild_baseline_records_no_kills(tmp_path, capsys, install_tool):
+    install_tool("xcodebuild", "raise SystemExit(1)\n")
     root = tmp_path / "ios"
     source = _ios_source(root, "App.xcodeproj")
     code = run(["--no-coverage", "--root", str(root), "--max-workers", "1"])
@@ -613,14 +606,9 @@ def test_a_failing_xcodebuild_baseline_records_no_kills(tmp_path, monkeypatch, c
     assert not (root / ".metrics" / "mutate").exists()
 
 
-def test_a_compiling_mutant_survives_when_the_worker_catalog_is_real(tmp_path, monkeypatch, capsys):
-    bin_dir = tmp_path / "bin"
+def test_a_compiling_mutant_survives_when_the_worker_catalog_is_real(tmp_path, monkeypatch, capsys, install_tool):
     log = tmp_path / "xcode.log"
-    bin_dir.mkdir()
-    tool = bin_dir / "xcodebuild"
-    tool.write_text(_CATALOG_BUILD, encoding="utf-8")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    install_tool("xcodebuild", _CATALOG_BUILD)
     monkeypatch.setenv("XCODE_LOG", str(log))
     root = tmp_path / "ios"
     source = _write(root / "DungeonDoor" / "Core" / "AppConfig.swift", _IOS_BODY)
@@ -653,27 +641,14 @@ def test_a_compiling_mutant_survives_when_the_worker_catalog_is_real(tmp_path, m
     assert catalog.is_dir() and not catalog.is_symlink()
 
 
-def _worker_only_failure(bin_dir: Path, body: str) -> None:
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    tool = bin_dir / "xcodebuild"
-    tool.write_text(body, encoding="utf-8")
-    tool.chmod(0o755)
-
-
-def test_an_unmutated_worker_build_failure_is_not_a_kill(tmp_path, monkeypatch, capsys):
-    bin_dir = tmp_path / "bin"
-    _worker_only_failure(
-        bin_dir,
-        "#!/bin/sh\n"
-        'case "$PWD" in\n'
-        "*mutation-workers*)\n"
-        "  echo WORKER-BOOM\n"
-        "  exit 65\n"
-        "  ;;\n"
-        "esac\n"
-        "exit 0\n",
+def test_an_unmutated_worker_build_failure_is_not_a_kill(tmp_path, capsys, install_tool):
+    install_tool(
+        "xcodebuild",
+        "from pathlib import Path\n"
+        "if 'mutation-workers' in Path.cwd().parts:\n"
+        "    print('WORKER-BOOM')\n"
+        "    raise SystemExit(65)\n",
     )
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     root = tmp_path / "ios"
     source = _ios_source(root, "App.xcodeproj")
     code = run(["--no-coverage", "--root", str(root), "--max-workers", "1"])
@@ -688,18 +663,14 @@ def test_an_unmutated_worker_build_failure_is_not_a_kill(tmp_path, monkeypatch, 
 
 
 def test_an_unmutated_worker_build_failure_without_output_is_not_a_kill(
-    tmp_path, monkeypatch, capsys
+    tmp_path, capsys, install_tool
 ):
-    bin_dir = tmp_path / "bin"
-    _worker_only_failure(
-        bin_dir,
-        "#!/bin/sh\n"
-        'case "$PWD" in\n'
-        "*mutation-workers*) exit 65 ;;\n"
-        "esac\n"
-        "exit 0\n",
+    install_tool(
+        "xcodebuild",
+        "from pathlib import Path\n"
+        "if 'mutation-workers' in Path.cwd().parts:\n"
+        "    raise SystemExit(65)\n",
     )
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     root = tmp_path / "ios"
     source = _ios_source(root, "App.xcodeproj")
     code = run(["--no-coverage", "--root", str(root), "--max-workers", "1"])
