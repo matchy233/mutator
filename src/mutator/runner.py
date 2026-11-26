@@ -144,6 +144,8 @@ class CommandRunner:
             seconds = time.monotonic() - started
             return CommandResult(code=127, timed_out=False, seconds=seconds, output=str(exc))
         code, timed_out, output = _collect_output(process, timeout)
+        if timed_out and self.verbose:
+            print(f"Timed out after {timeout:g}s", file=sys.stderr)
         seconds = time.monotonic() - started
         return CommandResult(code=code, timed_out=timed_out, seconds=seconds, output=output)
 

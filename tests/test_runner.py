@@ -178,7 +178,7 @@ def test_a_worker_overlay_is_imported_ahead_of_the_environment(tmp_path):
     assert result.output.strip() == "worker"
 
 
-def test_command_runner_kills_timed_out_process_tree(tmp_path):
+def test_command_runner_kills_timed_out_process_tree(tmp_path, capsys):
     worker = tmp_path / "worker"
     worker.mkdir()
     child = (
@@ -186,10 +186,11 @@ def test_command_runner_kills_timed_out_process_tree(tmp_path):
         'proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]); '
         "proc.wait()"
     )
-    result = CommandRunner().run([sys.executable, "-c", child], worker, 0.3)
+    result = CommandRunner(verbose=True).run([sys.executable, "-c", child], worker, 0.3)
     assert result.timed_out is True
     assert result.code == 124
     assert result.seconds < 5.0
+    assert "Timed out after 0.3s" in capsys.readouterr().err
     delete_tree(worker, attempts=1)
     assert not worker.exists()
 
