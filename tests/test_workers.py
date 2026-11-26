@@ -60,16 +60,16 @@ def test_delete_tree_removes_a_regular_file(tmp_path):
     assert not path.exists()
 
 
-def test_delete_tree_unlinks_a_symlink_without_following_it(tmp_path):
+def test_delete_tree_unlinks_a_directory_link_without_following_it(tmp_path, link_directory):
     real = tmp_path / "project"
     real.mkdir()
     kept = real / "important.txt"
     kept.write_text("keep", encoding="utf-8")
     tree = tmp_path / "worker"
     tree.mkdir()
-    (tree / "src").symlink_to(real)
+    link_directory(tree / "src", real)
     link_root = tmp_path / "worker-link"
-    link_root.symlink_to(real)
+    link_directory(link_root, real)
     delete_tree(tree, attempts=1, sleep=lambda _: None)
     delete_tree(link_root, attempts=1, sleep=lambda _: None)
     assert not tree.exists()
@@ -77,17 +77,17 @@ def test_delete_tree_unlinks_a_symlink_without_following_it(tmp_path):
     assert kept.read_text(encoding="utf-8") == "keep"
 
 
-def test_delete_tree_unlinks_a_symlink_that_vanishes(tmp_path, monkeypatch):
+def test_delete_tree_unlinks_a_directory_link_that_vanishes(tmp_path, monkeypatch, link_directory):
     real = tmp_path / "project"
     real.mkdir()
     kept = real / "important.txt"
     kept.write_text("keep", encoding="utf-8")
     link = tmp_path / "worker-link"
-    link.symlink_to(real)
+    link_directory(link, real)
     original_unlink = Path.unlink
 
     def unlink(self, *args, **kwargs):
-        if self.name == link.name and link.is_symlink():
+        if self.name == link.name and link.exists():
             original_unlink(self)
         return original_unlink(self, *args, **kwargs)
 
