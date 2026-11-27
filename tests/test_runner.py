@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import types
@@ -17,6 +18,51 @@ from mutator.runner import (
 )
 from mutator.runner import test_plan as plan_command
 from mutator.workers import delete_tree
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows npm launchers")
+@pytest.mark.parametrize("layout", ["bundled", "separate", "native"])
+def test_windows_npm_test_uses_a_native_process(tmp_path, monkeypatch, layout):
+    project = tmp_path / "project & tests"
+    project.mkdir()
+    (project / "package.json").write_text("{}", encoding="utf-8")
+    tools = tmp_path / "Node tools"
+    node = tools / "node.exe"
+    paths = {"node.exe": str(node)}
+    if layout == "native":
+        paths["npm.exe"] = str(tools / "npm.exe")
+        expected = [paths["npm.exe"], "test"]
+    else:
+        cli_dir = tools
+        if layout == "separate":
+            cli_dir = tmp_path / "npm tools"
+            paths["npm.cmd"] = str(cli_dir / "npm.cmd")
+        cli = cli_dir / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        cli.parent.mkdir(parents=True)
+        cli.touch()
+        expected = [str(node), str(cli), "test"]
+    monkeypatch.setattr(shutil, "which", paths.get)
+
+    def popen(command, *, cwd, shell, **kwargs):
+        assert command == expected
+        assert cwd == project
+        assert not shell
+        assert kwargs["encoding"] == "utf-8"
+        assert kwargs["errors"] == "replace"
+        return types.SimpleNamespace(communicate=lambda *, timeout: ("passed", None), returncode=0)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    command, cwd = plan_command(project, project / "app.js", "typescript", None)
+    result = CommandRunner().run(command, cwd, timeout=5)
+    assert (result.code, result.output) == (0, "passed")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows npm launchers")
+def test_windows_npm_test_reports_a_missing_launcher(tmp_path, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    result = CommandRunner().run(["npm", "test"], tmp_path, timeout=5)
+    assert result.code == 127
+    assert "Could not find npm-cli.js" in result.output
 
 
 def test_nearest_walks_up_to_the_marker(tmp_path):

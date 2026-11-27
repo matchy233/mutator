@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -109,6 +110,22 @@ def _collect_output(process: subprocess.Popen, timeout: float | None) -> tuple[i
     return code, False, output or ""
 
 
+def _windows_npm_test() -> list[str]:
+    node = shutil.which("node.exe")
+    if node is not None:
+        # The Windows npm shim runs this JS entry point. Start it without cmd.exe.
+        for launcher in (shutil.which("npm.cmd"), node):
+            if launcher is None:
+                continue
+            entry = Path(launcher).parent / "node_modules" / "npm" / "bin" / "npm-cli.js"
+            if entry.is_file():
+                return [node, str(entry), "test"]
+    native = shutil.which("npm.exe")
+    if native is not None:
+        return [native, "test"]
+    raise FileNotFoundError("Could not find npm-cli.js with node.exe, or npm.exe on PATH.")
+
+
 class CommandRunner:
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
@@ -129,7 +146,11 @@ class CommandRunner:
         environment = os.environ.copy()
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         _prefer_worker_sources(cwd, environment)
+        encoding, errors = None, None
         try:
+            if os.name == "nt" and command == ["npm", "test"]:
+                command = _windows_npm_test()
+                encoding, errors = "utf-8", "replace"
             process = subprocess.Popen(
                 command,
                 cwd=cwd,
@@ -137,6 +158,8 @@ class CommandRunner:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                encoding=encoding,
+                errors=errors,
                 env=environment,
                 **_popen_kwargs(),
             )
