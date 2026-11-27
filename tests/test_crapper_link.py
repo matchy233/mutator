@@ -46,6 +46,7 @@ def test_ensure_crapper_recovers_from_namespace_package_shadowing(tmp_path, monk
     assert loaded.__file__ is not None
     assert hasattr(loaded, "coverage")
     assert Path(loaded.__file__).resolve().is_relative_to((fake_sibling / "crapper").resolve())
+    assert sys.path[0] == str(fake_sibling)
 
 
 def test_ensure_crapper_clears_preexisting_namespace_module(tmp_path, monkeypatch):
@@ -59,6 +60,7 @@ def test_ensure_crapper_clears_preexisting_namespace_module(tmp_path, monkeypatc
     assert loaded.__file__ is not None
     assert hasattr(loaded, "coverage")
     assert Path(loaded.__file__).resolve().is_relative_to((fake_sibling / "crapper").resolve())
+    assert sys.path == [str(fake_sibling)]
 
 
 def test_ensure_crapper_raises_when_sibling_is_missing(tmp_path, monkeypatch):

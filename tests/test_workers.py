@@ -211,6 +211,26 @@ def test_windows_worker_links_are_created_without_symlink_privileges(tmp_path, m
     assert helper.read_bytes() == b"y = 2\n"
 
 
+def test_a_plain_file_and_a_plain_directory_are_not_links(tmp_path):
+    from mutator.workers import is_link
+
+    plain = tmp_path / "plain.txt"
+    plain.write_bytes(b"x")
+    assert not is_link(plain)
+    assert not is_link(tmp_path)
+    assert not is_link(tmp_path / "missing")
+
+
+def test_a_hard_link_is_a_worker_link_only_on_windows(tmp_path):
+    from mutator.workers import is_link
+
+    original = tmp_path / "original.txt"
+    original.write_bytes(b"x")
+    second = tmp_path / "second.txt"
+    os.link(original, second)
+    assert is_link(second) is (os.name == "nt")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows path length limit")
 def test_delete_tree_removes_an_extended_length_worker(tmp_path):
     import shutil

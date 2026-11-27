@@ -269,6 +269,44 @@ def test_process_tree_branches(monkeypatch):
     _terminate_process_tree(live_proc)
 
 
+def test_a_failing_taskkill_does_not_raise(monkeypatch):
+    monkeypatch.setattr(runner_module, "os", types.SimpleNamespace(name="nt"))
+
+    def taskkill(command, check, **_kwargs):
+        if check:
+            raise subprocess.CalledProcessError(128, command)
+
+    class Gone:
+        pid = 4242
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(runner_module.subprocess, "run", taskkill)
+    _terminate_process_tree(Gone())
+
+
+def test_a_timed_out_command_returns_what_it_printed(tmp_path):
+    code = "import time; print('before', flush=True); time.sleep(30)"
+    result = CommandRunner().run([sys.executable, "-c", code], tmp_path, 1.5)
+    assert result.timed_out is True
+    assert result.output.strip() == "before"
+
+
+def test_timeouts_are_reported_only_to_a_verbose_run_that_timed_out(tmp_path, capsys):
+    quiet = CommandRunner().run([sys.executable, "-c", "import time; time.sleep(30)"], tmp_path, 0.3)
+    assert quiet.timed_out is True
+    verbose = CommandRunner(verbose=True).run([sys.executable, "-c", "pass"], tmp_path, 30)
+    assert verbose.timed_out is False
+    assert "Timed out" not in capsys.readouterr().err
+
+
+def test_a_virtualenv_directory_in_place_of_the_interpreter_is_ignored(tmp_path):
+    (tmp_path / ".venv" / "bin" / "python").mkdir(parents=True)
+    (tmp_path / ".venv" / "Scripts" / "python.exe").mkdir(parents=True)
+    assert _python_command(tmp_path)[0] == sys.executable
+
+
 @pytest.mark.parametrize("variable", ["$MUTATOR_TEST_PYTHON", "${MUTATOR_TEST_PYTHON}"])
 def test_a_typed_command_expands_posix_variables_on_every_platform(tmp_path, monkeypatch, variable):
     (tmp_path / "say.py").write_text("print('ran')\n", encoding="utf-8")
